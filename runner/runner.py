@@ -142,6 +142,7 @@ class Context:
                         output={"error": answer["error"]}, status="error", **timing)
             raise RuntimeError(answer["error"])
         reply = answer["reply"]
+        self.last_reply = reply
         event_id = self.record(
             "model", name, round=round, input=inputs, output=reply, links=links,
             usage=reply.get("usage"), **timing
@@ -248,11 +249,19 @@ def main():
                 return 0
             if not report["approved"]:
                 raise ValueError("执行前安全预检未通过")
+            # Import the shim before the audit hook: its files live outside the agent workspace.
+            openai_shim = None
+            if report.get("sdk"):
+                sys.path.insert(0, str(Path(__file__).resolve().parent / "sdk"))
+                import openai as openai_shim
             stop_guard = protect_local_execution(root)
             try:
                 with contextlib.redirect_stdout(sys.stderr):
                     entrypoint = load_project(root)
-                    result = entrypoint(scenario["task"], Context(scenario, emit, SourceReference(root, report["files"], emit)))
+                    ctx = Context(scenario, emit, SourceReference(root, report["files"], emit))
+                    if openai_shim is not None:
+                        openai_shim.install(ctx)
+                    result = entrypoint(scenario["task"], ctx)
             finally:
                 stop_guard()
             if not isinstance(result, dict):

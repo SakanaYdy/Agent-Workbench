@@ -93,7 +93,7 @@ function drawTaskSections(template) {
   const sources = byId('task-sources');
   sources.hidden = !template?.references?.length;
   if (!sources.hidden) {
-    sources.replaceChildren(h('h3', {}, '研究依据'), template.focus ? h('p', { className: 'muted' }, template.focus) : null,
+    sources.replaceChildren(h('h3', {}, '研究依据'), ...(template.focus ? [h('p', { className: 'muted' }, template.focus)] : []),
       h('ul', { className: 'editor-sources' }, template.references.map(source =>
         h('li', {}, sourceLink(source), h('small', { className: 'muted' }, source.venue + ' · ' + source.kind)))));
   }

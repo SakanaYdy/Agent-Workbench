@@ -20,12 +20,14 @@ BLOCKED_NAMES = {
     "locals", "setattr", "delattr", "getattr", "help", "format_map", "get_type_hints",
 }
 PACKAGE_METADATA = {"__version__", "__all__"}
+# Provided by the workbench itself (runner/sdk); requests route to the host gateway.
+PROVIDED_MODULES = {"openai"}
 
 
 def inspect_project(root):
     packages = {item.stem for item in root.glob("*.py")}
     packages.update(item.name for item in root.iterdir() if item.is_dir())
-    report = {"approved": False, "files": [], "findings": []}
+    report = {"approved": False, "files": [], "findings": [], "sdk": None}
     has_entry = False
 
     def finding(path, line, rule, message):
@@ -68,7 +70,9 @@ def inspect_project(root):
             else:
                 imported = []
             for module in imported:
-                if module in BLOCKED_MODULES or module not in SAFE_MODULES | packages:
+                if module in PROVIDED_MODULES:
+                    report["sdk"] = "openai"
+                elif module in BLOCKED_MODULES or module not in SAFE_MODULES | packages:
                     finding(relative, node.lineno, "import", f"本地执行策略不允许导入 {module}")
             if isinstance(node, ast.Name) and id(node) not in static_member_reads and (
                 node.id in BLOCKED_NAMES or (node.id.startswith("__") and node.id not in PACKAGE_METADATA)

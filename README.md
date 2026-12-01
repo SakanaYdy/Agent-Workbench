@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/icon.png" width="112" height="112" alt="Agent Workbench 图标，带有琥珀色诊断节点的折返调用链">
+  <img src="docs/assets/icon.png" width="112" alt="Agent Workbench 图标，带有琥珀色诊断节点的折返调用链">
 </p>
 
 <h1 align="center">Agent Workbench · Agent 执行工作台</h1>
@@ -8,7 +8,7 @@
 
 ## 项目概览
 
-Agent Workbench 是面向 Python Agent 开发者的本地评测工具。上传自己的 Agent，选择本地需求或 BFCL 原题。工作台记录工具请求、执行与回传、实际模型输入、状态更新、上下文压缩和最终产出。可以从失败摘要跳到证据，上传修改版按同一题目复测，还可以把跨次运行的发现沉淀为可审核的经验。
+Agent Workbench 是面向 Python Agent 开发者的本地评测工具。上传自己的 Agent，选择本地需求或 BFCL 原题。OpenAI SDK 手写循环可以零埋点运行，工具回传与上下文压缩由消息差分自动重建。工作台记录工具请求、执行与回传、实际模型输入、状态更新、上下文压缩和最终产出。可以从失败摘要跳到证据，上传修改版按同一题目复测，还可以把跨次运行的发现沉淀为可审核的经验。
 
 分析由三种机制组成。**场景评分**用验收断言或原版 Benchmark 评分器判定结果。**轨迹诊断**由确定性规则和 DeepSeek 分析 Agent 解释发生了什么、涉及哪些代码以及如何复测。**跨维度审查**从同一份轨迹检查潜在安全风险和架构问题，覆盖范围由本次运行采集到的证据决定。
 
@@ -68,7 +68,7 @@ flowchart LR
 | --- | --- |
 | HTTP 和执行编排 | [server.mjs](server.mjs) 使用 Node.js `http` 和本地文件系统，管理任务、票据、批次、运行详情与导出 |
 | 测试目录 | [lib/tasks.mjs](lib/tasks.mjs) 和 [lib/task-presets.mjs](lib/task-presets.mjs) 管理需求模板与版本，[shared/scenario.json](shared/scenario.json) 定义发布场景 |
-| Python 运行器 | [lib/local-runner.mjs](lib/local-runner.mjs) 启动子进程，[runner/runner.py](runner/runner.py) 提供 `Context` 接口，[runner/safety.py](runner/safety.py) 实现静态检查与运行期限制 |
+| Python 运行器 | [lib/local-runner.mjs](lib/local-runner.mjs) 启动子进程，[runner/runner.py](runner/runner.py) 提供 `Context` 接口，[runner/safety.py](runner/safety.py) 实现静态检查与运行期限制，[runner/sdk/openai](runner/sdk/openai/__init__.py) 与 [runner/auto_trace.py](runner/auto_trace.py) 提供零埋点 SDK 模式和自动轨迹重建 |
 | Benchmark 适配 | [lib/benchmark-runs.mjs](lib/benchmark-runs.mjs) 编排原题目录和单题实例，[runner/benchmark_runtime.py](runner/benchmark_runtime.py) 桥接工具和原版评分 |
 | 轨迹和源码 | [lib/trace.mjs](lib/trace.mjs) 管理事件、依赖和网关记录，[runner/source_reference.py](runner/source_reference.py) 建立源码定位 |
 | 评测知识 | [lib/knowledge.mjs](lib/knowledge.mjs) 归并同类问题、维护来源和审核状态，并为诊断匹配参考经验 |
@@ -142,6 +142,20 @@ message, model_step = ctx.live_model(
 
 详细字段按需加载。BFCL 的大字段保留预览、原始字节数和 `truncated` 标记，同时给执行中的 Agent 提供原始输入。记录器限制每题总事件数和载荷大小。自定义步骤的可见性取决于埋点，分析范围是已观测的消息、状态和工具行为。
 
+### 零埋点：OpenAI SDK 手写循环
+
+用 OpenAI SDK 手写循环的 Agent 可以不调用任何 `ctx` 埋点直接运行。预检发现包内导入 `openai` 时自动启用 SDK 模式：`import openai` 解析到工作台提供的兼容表面（[runner/sdk/openai](runner/sdk/openai/__init__.py)），`client.chat.completions.create(...)` 经主机网关发往配置的 `DEEPSEEK_AGENT_MODEL`，无需安装真实 SDK，沙箱策略不变。入口仍为 `run(task, ctx)`，`ctx` 可选使用。
+
+轨迹由相邻两次请求的消息差分自动重建（[runner/auto_trace.py](runner/auto_trace.py)）：
+
+- 新出现的 `role: "tool"` 消息记为 `tool_result`，按 `tool_call_id` 关联到发起调用的模型步骤；
+- 被删除或改写的消息记为 `compression`，附前后消息数、估算 Token 和被移除的工具返回数；
+- 轮次按请求中的用户消息数推断；源码定位仍从调用栈自动捕获。
+
+工具执行本身发生在 Agent 自己的代码里，轨迹记录的是进入模型循环的结果，而非执行内部细节。当前限制：仅支持非流式 `create`；`model` 参数路由到工作台配置的模型；SDK 模式单题上限为 40 次模型请求、500 条消息、64 个工具、120 秒。本地工具函数须为沙箱白名单内的纯 Python 逻辑。
+
+[SDK 示例](examples/sdk_agent.py)（上传对话框可下载）配合「OpenAI SDK · 手写工具循环」需求演示完整链路：声明工具、执行本地函数、按 OpenAI 消息格式回传结果。
+
 ## 分析评估 Agent
 
 ### 评分、归因与审查的执行顺序
@@ -203,12 +217,12 @@ flowchart TD
 
 ### 从诊断到代码级修改
 
-点击某步的「生成代码建议」后，分析 Agent 使用目标步骤、相邻事件、相关跨维度发现、Benchmark 判分和可用的源码定位。输出格式包含 **改动位置与步骤、需要维持的行为、Python 片段、复测断言和证据**。服务校验必需字段和引用，生成结果写回运行记录。
+点击某步的「按源码生成建议」后，分析 Agent 使用目标步骤、相邻事件、相关跨维度发现、Benchmark 判分，以及从上传包读取的**完整未脱敏目标函数源码**。输出格式包含 **改动位置与步骤、需要维持的行为、Python 片段、复测断言和证据**。服务校验必需字段和引用，生成结果写回运行记录。
 
-- **源码定位。** Python 记录器从调用栈找到包内路径、函数和行号，可由 `source` 参数指定实现函数。给分析模型的源码限于与步骤相关的有限摘录，其中的注释和大多数字符串字面量会被遮挡。
-- **原始文件。** 左栏可切换到同一次上传的完整文件。服务根据预检允许的文件清单和上传包校验值重新读取。历史记录缺少包快照时，界面展示仍可用的摘录或说明缺失。
-- **建议类型。** 有源码定位时，按当前代码签名和上下文提供改法。缺少定位时，提供带接入契约的参考实现。常见压缩问题有规则生成的参考方案。
-- **复测。** 开发者审阅后修改自己的 Agent，重新上传、预检并运行同一场景版本。核对建议列出的行为断言，再对照任务通过、耗时、工具调用次数和 Token。生成建议本身只保存报告。
+- **源码定位。** Python 记录器从调用栈找到包内路径、函数和行号，可由 `source` 参数指定实现函数。运行时摘录用于定位，其中的注释和大多数字符串字面量会被遮挡。
+- **完整源码上下文。** 生成建议时，服务按预检文件清单和上传包校验值重新读取完整文件，抽出目标函数（保留真实签名、变量名和字符串常量）喂给分析模型，要求改动可直接落地，不引入代码中不存在的参数或辅助函数。左栏也可切换到同一次上传的完整文件人工核对。
+- **建议类型。** 有源码时给出针对真实函数的「建议稿 · 待复测」。仅当缺少源码快照且确有损害（如必需条款被裁掉）时，才回退到带接入契约的「参考实现」；正常压缩不会自动生成修复。历史记录缺少包快照时，界面展示仍可用的摘录或说明缺失。
+- **复测。** 开发者审阅后修改自己的 Agent，重新上传、预检并运行同一场景版本。核对建议列出的行为断言，再对照任务通过、耗时、工具调用次数和 Token。生成建议本身只保存报告，模型给出的改法仍需复测验证。
 
 ## 调用链界面
 

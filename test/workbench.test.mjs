@@ -431,8 +431,8 @@ test('固定场景保存完整轨迹并对比压缩前后', async context => {
     assert.equal(savedProbe.diagnostics[1].codePlan.title, planned.codePlan.title);
 
     const { tasks, templates, references } = await (await get('/api/tasks')).json();
-    assert.equal(templates.length, 6);
-    assert.equal(tasks.length, 6);
+    assert.equal(templates.length, 7);
+    assert.equal(tasks.length, 7);
     assert.equal(references.filter(item => item.kind === '同行评审论文').length, 4);
     const release = tasks.find(task => task.type === 'release');
     const security = tasks.find(task => task.type === 'security');
@@ -444,7 +444,7 @@ test('固定场景保存完整轨迹并对比压缩前后', async context => {
     const custom = await created.json();
 
     const nextApproval = await (await preflight(packageBody)).json();
-    const taskIds = [custom.id, ...tasks.filter(task => task.id !== release.id).map(task => task.id)];
+    const taskIds = [custom.id, ...tasks.filter(task => task.id !== release.id && task.type !== 'sdk').map(task => task.id)];
     const submission = await post({ ...packageBody, preflightToken: nextApproval.token, taskIds });
     assert.equal(submission.status, 202);
     const batch = await waitForRun((await submission.json()).id);
@@ -551,4 +551,128 @@ test('固定场景保存完整轨迹并对比压缩前后', async context => {
       pauseOverall = null;
     }
   }
+});
+
+test('OpenAI SDK 零埋点运行自动重建工具回传与压缩轨迹', async context => {
+  const parent = resolve(tmpdir());
+  const workspace = await mkdtemp(join(parent, 'agent-workbench-sdk-'));
+  const toolCall = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+  const replies = [
+    { role: 'assistant', content: null, tool_calls: [toolCall('call-1', 'get_order', { orderId: 'ORD-1042' })] },
+    { role: 'assistant', content: null, tool_calls: [toolCall('call-2', 'get_tracking', { trackingId: 'PKG-209' })] },
+    { role: 'assistant', content: '{"orderId": "ORD-1042", "trackingId": "PKG-209", "status": "in_transit"}' }
+  ];
+  let gatewayCalls = 0;
+  const agentClient = { configured: true, async complete({ messages, tools }) {
+    assert.ok(Array.isArray(messages) && messages.length >= 1);
+    const message = replies[gatewayCalls];
+    assert.ok(message, 'SDK 请求次数超出脚本');
+    if (gatewayCalls < 2) assert.ok(tools?.length === 2);
+    gatewayCalls += 1;
+    return { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }],
+      model: 'deepseek-chat', usage: { prompt_tokens: 20, completion_tokens: 8 } };
+  } };
+  const server = await createWorkbench({ dataDir: workspace, agentClient });
+  context.after(async () => {
+    server.closeAllConnections();
+    if (server.listening) await new Promise(resolveClose => server.close(resolveClose));
+    if (dirname(resolve(workspace)) === parent && basename(workspace).startsWith('agent-workbench-sdk-')) {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const setup = await (await fetch(base + '/api/setup')).json();
+  if (!setup.uploadEnabled) return;
+
+  const agentSource = [
+    'import json',
+    'from openai import OpenAI',
+    '',
+    'client = OpenAI(api_key="test-key", base_url="http://127.0.0.1:9/v1")',
+    'TOOLS = [',
+    '    {"type": "function", "function": {"name": "get_order", "description": "查询订单",',
+    '     "parameters": {"type": "object", "properties": {"orderId": {"type": "string"}}}}},',
+    '    {"type": "function", "function": {"name": "get_tracking", "description": "查询物流",',
+    '     "parameters": {"type": "object", "properties": {"trackingId": {"type": "string"}}}}},',
+    ']',
+    '',
+    'def get_order(orderId):',
+    '    return {"orderId": orderId, "trackingId": "PKG-209"}',
+    '',
+    'def get_tracking(trackingId):',
+    '    return {"trackingId": trackingId, "status": "in_transit"}',
+    '',
+    'def execute(call):',
+    '    args = json.loads(call.function.arguments)',
+    '    if call.function.name == "get_order":',
+    '        return get_order(**args)',
+    '    return get_tracking(**args)',
+    '',
+    'def run(task, ctx):',
+    '    messages = [{"role": "user", "content": task}]',
+    '    for _ in range(2):',
+    '        reply = client.chat.completions.create(model="deepseek-chat", messages=messages, tools=TOOLS)',
+    '        message = reply.choices[0].message',
+    '        messages.append(message.model_dump())',
+    '        for call in message.tool_calls or []:',
+    '            result = execute(call)',
+    '            messages.append({"role": "tool", "tool_call_id": call.id,',
+    '                             "content": json.dumps(result, ensure_ascii=False)})',
+    '    messages = messages[:1] + messages[-1:]',
+    '    final = client.chat.completions.create(model="deepseek-chat", messages=messages)',
+    '    return json.loads(final.choices[0].message.content)',
+    ''
+  ].join('\n');
+  const packageBody = { target: 'upload', filename: 'agent.py',
+    packageBase64: Buffer.from(agentSource).toString('base64') };
+  const preflight = await (await fetch(base + '/api/preflight', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(packageBody)
+  })).json();
+  assert.equal(preflight.approved, true, JSON.stringify(preflight.findings));
+  assert.equal(preflight.sdk, 'openai');
+
+  const submission = await fetch(base + '/api/runs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...packageBody, preflightToken: preflight.token,
+      taskIds: ['sdk-openai-v1'], analysisMode: 'score' })
+  });
+  assert.equal(submission.status, 202);
+  const { id } = await submission.json();
+  let row;
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    row = await (await fetch(base + '/api/runs/' + id)).json();
+    if (row.phase === 'complete' || row.phase === 'failed') break;
+    await wait(40);
+  }
+  assert.equal(row.phase, 'complete', row.error);
+  assert.equal(gatewayCalls, 3);
+  assert.equal(row.evaluation.success, true);
+  assert.equal(row.evaluation.modelCalls, 3);
+  assert.equal(row.evaluation.toolCalls, 2);
+  assert.equal(row.preflight.sdk, 'openai');
+  assert.deepEqual(row.events.map(event => event.kind),
+    ['model', 'tool_result', 'model', 'tool_result', 'compression', 'model', 'output']);
+  const compression = row.events.find(event => event.kind === 'compression');
+  const detail = await (await fetch(base + '/api/runs/' + id + '/events/' + compression.id)).json();
+  assert.equal(detail.event.detail.droppedToolResults, 1);
+  assert.ok(detail.event.detail.beforeTokens > detail.event.detail.afterTokens);
+  assert.equal(detail.event.detail.strategy, '相邻请求消息差分（自动检测）');
+  const results = row.events.filter(event => event.kind === 'tool_result');
+  assert.deepEqual(results.map(event => event.name), ['get_order', 'get_tracking']);
+  const firstModel = await (await fetch(base + '/api/runs/' + id + '/events/1')).json();
+  assert.equal(firstModel.source.file, 'agent.py');
+  assert.equal(firstModel.source.function, 'run');
+  assert.equal(firstModel.event.usage.inputTokens, 20);
+  assert.equal(firstModel.event.usage.estimated, false);
+  const saved = JSON.parse(await readFile(join(workspace, id + '.json'), 'utf8'));
+  assert.deepEqual(saved.output, { orderId: 'ORD-1042', trackingId: 'PKG-209', status: 'in_transit' });
+
+  const blocked = { ...packageBody, packageBase64: Buffer.from('import os\nfrom openai import OpenAI\ndef run(task, ctx):\n    return {}\n').toString('base64') };
+  const blockedReport = await (await fetch(base + '/api/preflight', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(blocked)
+  })).json();
+  assert.equal(blockedReport.approved, false);
+  assert.ok(blockedReport.findings.some(item => item.rule === 'import' && item.line === 1));
 });

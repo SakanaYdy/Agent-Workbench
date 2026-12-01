@@ -156,9 +156,9 @@ export function createCodeReview(root, request, notify) {
           codePlan ? h('div', { className: 'review-filebar' }, source && codePlan.mode === 'source' ? h('code', {}, source.function) : null, h('span', {}, 'Python')) : null,
           codePlan ? codeSurface(suggested, { start: comparable ? source.startLine : 1, changes: differences.added, sign: '+', label: '建议代码带行号' }) :
             h('p', { className: 'review-empty muted' }, busy ? '正在生成代码建议…' : '当前步骤没有代码建议。'))),
-      codePlan ? h('details', { className: 'review-notes', open: root.querySelector('.review-notes')?.open },
+      ...(codePlan ? [h('details', { className: 'review-notes', open: root.querySelector('.review-notes')?.open },
         h('summary', {}, '接入位置与复测'), h('div', {}, list('改动步骤', codePlan.changes, true),
-          list('行为约束', codePlan.invariants), list('复测条件', codePlan.verification), codePlan.evidence.map(evidenceLink))) : null);
+          list('行为约束', codePlan.invariants), list('复测条件', codePlan.verification), codePlan.evidence.map(evidenceLink)))] : []));
     root.setAttribute('aria-busy', String(busy));
     const viewer = root.querySelector('.review-original .review-code-surface');
     const proposal = root.querySelector('.review-suggested .review-code-surface');

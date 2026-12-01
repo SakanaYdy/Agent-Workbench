@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="查看 Agent 的调用轨迹、上下文处理和诊断结果。">
+  <link rel="icon" type="image/png" href="/icon.png">
+  <link rel="apple-touch-icon" href="/icon.png">
   <title>Agent 执行工作台</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.mjs"></script>
@@ -11,7 +13,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-content">
-      <div class="product"><span class="product-mark" aria-hidden="true">↳</span><span>Agent 工作台</span></div>
+      <div class="product"><span class="product-mark" aria-hidden="true"><img src="/icon.png" alt=""></span><span>Agent 工作台</span></div>
       <div class="topbar-actions">
         <a class="button" href="/knowledge">知识库</a>
         <a id="open-tasks" class="button" href="/tasks">测试需求</a>
@@ -116,6 +118,7 @@
       <label class="form-field">程序包<input id="agent-file" name="agent" type="file" accept=".py,.zip" required></label>
       <label class="form-field">版本名称<input name="version" type="text" placeholder="选填，例如 保留强制规则" maxlength="70"></label>
       <div class="dialog-actions"><a class="text-link" href="/sample-agent.py" download>下载接入示例</a>
+        <a class="text-link" href="/sample-sdk-agent.py" download>OpenAI SDK 示例</a>
         <button id="upload-check" class="button" type="button" disabled>安全预检</button></div>
       <section id="preflight-report" class="preflight-report" aria-live="polite" hidden></section>
       <fieldset id="upload-tasks" class="upload-tasks" hidden>

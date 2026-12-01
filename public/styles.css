@@ -37,7 +37,8 @@ a { color: var(--accent); }
 .topbar-content { min-height: 68px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .product { display: flex; align-items: center; gap: 10px; font-weight: 700; white-space: nowrap; }
 a.product { color: var(--ink); text-decoration: none; }
-.product-mark { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 9px; color: var(--accent); background: var(--accent-soft); font-size: 22px; line-height: 1; }
+.product-mark { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 9px; overflow: hidden; flex: none; }
+.product-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .topbar-actions, .history-controls, .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .button, select, .form-field input { border: 1px solid #dce2ef; border-radius: 7px; background: var(--paper); min-height: 35px; padding: 6px 12px; }
 .button { white-space: nowrap; font-size: 13px; font-weight: 570; }

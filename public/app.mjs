@@ -333,13 +333,12 @@ function renderInspector() {
   diagnostics.append(
     h('p', { className: 'diagnostic-source' }, '规则诊断'),
     h('h4', { className: diagnostic.level === 'info' ? '' : 'issue' }, diagnostic.title),
-    h('p', {}, diagnostic.observation),
-    diagnostic.evidence.length ? h('div', { className: 'source-group' }, h('h4', {}, '关联证据'), diagnostic.evidence.map(eventLink)) : null,
-    diagnostic.suggestion ? h('div', { className: 'source-group' }, h('h4', {}, '建议'), h('p', {}, diagnostic.suggestion)) : null
-  );
+    h('p', {}, diagnostic.observation));
+  if (diagnostic.evidence.length) diagnostics.append(h('div', { className: 'source-group' }, h('h4', {}, '关联证据'), diagnostic.evidence.map(eventLink)));
+  if (diagnostic.suggestion) diagnostics.append(h('div', { className: 'source-group' }, h('h4', {}, '建议'), h('p', {}, diagnostic.suggestion)));
   if (diagnostic.agent) diagnostics.append(h('section', { className: 'agent-analysis' },
     h('p', { className: 'diagnostic-source' }, '模型诊断'),
-    h('p', {}, diagnostic.agent.finding), h('p', {}, diagnostic.agent.suggestion),
+    h('p', {}, diagnostic.agent.finding), diagnostic.agent.suggestion ? h('p', {}, diagnostic.agent.suggestion) : null,
     diagnostic.agent.evidence.map(eventLink)));
   else if (state.setup?.diagnosticEnabled) diagnostics.append(h('p', { className: 'muted agent-analysis' },
     state.run?.phase === 'diagnosing' ? '正在等待此步骤的模型诊断。' : '此步骤仅有规则诊断。'));
@@ -460,15 +459,15 @@ function renderRequirement() {
   if (!task) { target.replaceChildren(); return; }
   target.replaceChildren(h('h3', {}, task.name, task.revision ? ' · v' + task.revision : ''),
     h('p', { className: 'requirement-text' }, task.task),
-    task.benchmark ? h('p', { className: 'muted' }, task.benchmark.name + ' · ' + task.benchmark.group) : null,
-    task.criteria?.length ? h('section', {}, h('h4', {}, '验收项'),
-      h('ol', {}, task.criteria.map(item => h('li', {}, item)))) : null,
-    task.contract?.length ? h('section', { className: 'editor-section' }, h('h4', {}, '工具与产出契约'),
-      h('ul', { className: 'contract-list' }, task.contract.map(item => h('li', {}, h('code', {}, item))))) : null,
-    task.references?.length ? h('section', { className: 'editor-section' }, h('h4', {}, '研究依据'),
+    ...(task.benchmark ? [h('p', { className: 'muted' }, task.benchmark.name + ' · ' + task.benchmark.group)] : []),
+    ...(task.criteria?.length ? [h('section', {}, h('h4', {}, '验收项'),
+      h('ol', {}, task.criteria.map(item => h('li', {}, item))))] : []),
+    ...(task.contract?.length ? [h('section', { className: 'editor-section' }, h('h4', {}, '工具与产出契约'),
+      h('ul', { className: 'contract-list' }, task.contract.map(item => h('li', {}, h('code', {}, item)))))] : []),
+    ...(task.references?.length ? [h('section', { className: 'editor-section' }, h('h4', {}, '研究依据'),
       h('ul', { className: 'editor-sources' }, task.references.map(source => h('li', {},
         h('a', { href: source.url, target: '_blank', rel: 'noopener noreferrer' }, source.name),
-        h('small', { className: 'muted' }, source.venue + ' · ' + source.kind))))) : null);
+        h('small', { className: 'muted' }, source.venue + ' · ' + source.kind)))))] : []));
 }
 
 function renderBatch() {

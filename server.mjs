@@ -35,7 +35,9 @@ const allowedSources = new Map([
   ['/knowledge', ['public/knowledge.html', 'text/html; charset=utf-8']],
   ['/knowledge-page.mjs', ['public/knowledge-page.mjs', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['public/styles.css', 'text/css; charset=utf-8']],
-  ['/sample-agent.py', ['examples/agent.py', 'text/x-python; charset=utf-8']]
+  ['/icon.png', ['public/icon.png', 'image/png']],
+  ['/sample-agent.py', ['examples/agent.py', 'text/x-python; charset=utf-8']],
+  ['/sample-sdk-agent.py', ['examples/sdk_agent.py', 'text/x-python; charset=utf-8']]
 ]);
 const labels = { baseline: '基线 · 通用摘要', improved: '改进 · 保留强制规则' };
 const activePhases = new Set(['queued', 'running', 'diagnosing']);
@@ -162,7 +164,7 @@ function benchmarkSummary(cases) {
   return { ...summarize(cases), groups: [...grouped].map(([group, items]) => ({ group, ...summarize(items) })) };
 }
 
-export async function createWorkbench({ dataDir = join(base, 'data'), analysisClient,
+export async function createWorkbench({ dataDir = join(base, 'data'), analysisClient, agentClient,
   benchmarkDir = resolve(process.env.BENCHMARK_DATA_DIR || join(dataDir, 'benchmarks')) } = {}) {
   await mkdir(dataDir, { recursive: true });
   const ongoing = new Map();
@@ -282,7 +284,8 @@ export async function createWorkbench({ dataDir = join(base, 'data'), analysisCl
     try {
       if (task.benchmark) benchmark = await benchmarks.open(task);
       run.output = job.target === 'upload'
-        ? await executePackage(python, recorder, benchmark?.scenario ?? task, job, benchmark)
+        ? await executePackage(python, recorder, benchmark?.scenario ?? task, job, benchmark,
+          { agentClient, sdk: run.preflight?.sdk === 'openai' })
         : await runDemo(recorder, task, job.target);
       if (!run.events.some(event => event.kind === 'output')) {
         recorder.record({ kind: 'output', name: '返回最终产出', output: run.output,
@@ -419,7 +422,7 @@ export async function createWorkbench({ dataDir = join(base, 'data'), analysisCl
       const [file, mime] = allowedSources.get(path);
       const content = await readFile(join(base, file));
       response.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-cache',
-        ...(path === '/sample-agent.py' ? { 'Content-Disposition': 'attachment; filename="agent.py"' } : {}) });
+        ...(path.startsWith('/sample-') ? { 'Content-Disposition': `attachment; filename="${path.slice(8)}"` } : {}) });
       response.end(content);
       return;
     }
@@ -490,7 +493,7 @@ export async function createWorkbench({ dataDir = join(base, 'data'), analysisCl
         pruneTickets();
         const token = report.approved ? randomUUID() : null;
         const checkedAt = new Date().toISOString();
-        if (token) tickets.set(token, { checksum: job.checksum, files: report.files,
+        if (token) tickets.set(token, { checksum: job.checksum, files: report.files, sdk: report.sdk ?? null,
           checkedAt, expires: Date.now() + 10 * 60_000 });
         sendJson(response, 200, { ...report, checkedAt, token });
       } catch (error) {
@@ -511,7 +514,7 @@ export async function createWorkbench({ dataDir = join(base, 'data'), analysisCl
         if (!ticket || ticket.expires <= Date.now() || ticket.checksum !== job.checksum) {
           throw httpError(409, '执行前需要对同一份文件完成安全预检');
         }
-        preflight = { checkedAt: ticket.checkedAt, files: ticket.files, checksum: ticket.checksum, filename: job.filename };
+        preflight = { checkedAt: ticket.checkedAt, files: ticket.files, checksum: ticket.checksum, filename: job.filename, sdk: ticket.sdk };
       }
       const selection = job.retestOf ? await selectRetest(job.retestOf) : job.benchmark ? await benchmarks.select(job.benchmark) : null;
       const tasks = selection?.tasks || (job.target === 'upload' ? catalog.select(job.taskIds) : [scenario]);
@@ -595,7 +598,8 @@ export async function createWorkbench({ dataDir = join(base, 'data'), analysisCl
             if (!event) throw httpError(404, '找不到这个步骤');
             buildCrossReview(item);
             const previous = item.diagnostics[event.id];
-            const codePlan = await generateCodePlan(item, event, item.requirement?.task || scenario.task, analysisClient)
+            const codePlan = await generateCodePlan(item, event, item.requirement?.task || scenario.task, analysisClient,
+              { loadSource: file => packageSource(run, file).then(result => result.code) })
               .catch(error => { throw httpError(502, error.message); });
             item.diagnostics[event.id] = { ...previous, codePlan };
             try {
